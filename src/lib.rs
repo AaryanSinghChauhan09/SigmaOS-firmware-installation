@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-firmware-installation: firmware installation component model.
 //!
 //! Real implementation: firmwares, events, validation, deterministic storage.
