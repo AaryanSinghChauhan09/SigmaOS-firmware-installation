@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-firmware-installation — fwupd/LVFS firmware management.
 //!
 //! Wraps `fwupdmgr` for device listing, updates, and LVFS metadata;
