@@ -1,240 +1,146 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-firmware-installation: firmware installation component model.
+//! SigmaOS-firmware-installation — fwupd/LVFS firmware management.
 //!
-//! Real implementation: firmwares, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Wraps `fwupdmgr` for device listing, updates, and LVFS metadata;
+//! parses `fwupdmgr get-devices` output into device records.
 
-use std::collections::BTreeMap;
-use std::fmt;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Firmware {
-    pub id: String,
+#[derive(Debug, Clone)]
+pub struct FirmwareDevice {
+    pub device_id: String,
     pub name: String,
-    pub kind: String,
-    pub detail: String,
+    pub version: String,
+    pub vendor: String,
+    pub flags: Vec<String>,
+    pub updateable: bool,
+    pub raw: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
-}
-
-#[derive(Debug)]
-pub enum FirmwareInstallationError {
-    EmptyFirmwareName,
-    DuplicateFirmware(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
-}
-
-impl fmt::Display for FirmwareInstallationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyFirmwareName => write!(f, "firmware name must not be empty"),
-            Self::DuplicateFirmware(id) => write!(f, "duplicate firmware {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
-        }
-    }
-}
-
-impl std::error::Error for FirmwareInstallationError {}
-
-pub struct FirmwareInstallation {
-    pub name: String,
-    firmwares: BTreeMap<String, Firmware>,
-    events: BTreeMap<String, Event>,
-}
-
-impl FirmwareInstallation {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            firmwares: BTreeMap::new(),
-            events: BTreeMap::new(),
-        }
-    }
-
-    pub fn add_firmware(&mut self, item: Firmware) -> Result<(), FirmwareInstallationError> {
-        if item.name.trim().is_empty() {
-            return Err(FirmwareInstallationError::EmptyFirmwareName);
-        }
-        let id = item.id.clone();
-        if self.firmwares.contains_key(&id) {
-            return Err(FirmwareInstallationError::DuplicateFirmware(id.clone()));
-        }
-        self.firmwares.insert(id, item);
-        Ok(())
-    }
-
-    pub fn firmware_count(&self) -> usize {
-        self.firmwares.len()
-    }
-
-    pub fn get_firmware(&self, id: &str) -> Option<&Firmware> {
-        self.firmwares.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), FirmwareInstallationError> {
-        if event.subject.trim().is_empty() {
-            return Err(FirmwareInstallationError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn firmwares(&self) -> impl Iterator<Item = &Firmware> {
-        self.firmwares.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.firmwares.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, FirmwareInstallationError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(FirmwareInstallationError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || FirmwareInstallationError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_firmware(Firmware {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
+/// Parse `fwupdmgr get-devices` output blocks.
+/// Devices separated by blank lines; fields "Key:  value".
+pub fn parse_devices(text: &str) -> Vec<FirmwareDevice> {
+    let mut out = Vec::new();
+    let mut cur: Option<FirmwareDevice> = None;
+    for line in text.lines() {
+        let t = line.trim_end();
+        if t.trim().is_empty() {
+            if let Some(d) = cur.take() {
+                if !d.device_id.is_empty() {
+                    out.push(d);
                 }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
+            }
+            continue;
+        }
+        // device header lines like "UEFI Device: ..." or "Device:" sections
+        if cur.is_none() {
+            cur = Some(FirmwareDevice {
+                device_id: String::new(),
+                name: String::new(),
+                version: String::new(),
+                vendor: String::new(),
+                flags: Vec::new(),
+                updateable: false,
+                raw: String::new(),
+            });
+        }
+        let d = cur.as_mut().unwrap();
+        d.raw.push_str(line);
+        d.raw.push('\n');
+        if let Some((k, v)) = t.split_once(':') {
+            let k = k.trim();
+            let v = v.trim().to_string();
+            match k {
+                "Device ID" | "Id" => d.device_id = v,
+                "Name" | "Summary" => d.name = v,
+                "Current version" | "Version" => d.version = v,
+                "Vendor" => d.vendor = v,
+                "Flags" => {
+                    d.flags = v.split(',').map(|s| s.trim().to_string()).collect();
+                    d.updateable = d
+                        .flags
+                        .iter()
+                        .any(|f| f.contains("updatable") || f.contains("supported"));
                 }
-                _ => return Err(bad()),
+                _ => {}
             }
         }
-        Ok(store)
     }
+    if let Some(d) = cur.take() {
+        if !d.device_id.is_empty() {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// `fwupdmgr get-devices` backend.
+pub fn get_devices() -> Result<Vec<FirmwareDevice>, String> {
+    let out = std::process::Command::new("fwupdmgr")
+        .args(["get-devices", "--no-unreported-check"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("fwupdmgr failed".into());
+    }
+    Ok(parse_devices(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Update check backend.
+pub fn check_updates() -> Result<String, String> {
+    let out = std::process::Command::new("fwupdmgr")
+        .args(["refresh", "--force"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let _ = out;
+    let out2 = std::process::Command::new("fwupdmgr")
+        .args(["get-updates"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&out2.stdout).into_owned())
+}
+
+/// Install plan for a device (dry-run argv).
+pub fn install_argv(device_id: &str, allow_reboot: bool, version: Option<&str>) -> Vec<String> {
+    let mut v = vec!["fwupdmgr".into(), "install".into(), device_id.into()];
+    if let Some(ver) = version {
+        v.push(ver.into());
+    }
+    if allow_reboot {
+        v.push("--allow-reboot".into());
+    }
+    v
+}
+
+/// Refresh plan.
+pub fn refresh_argv() -> Vec<String> {
+    vec!["fwupdmgr".into(), "refresh".into(), "--force".into()]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_firmware(id: &str, name: &str) -> Firmware {
-        Firmware {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+    #[test]
+    fn parse_devices_blocks() {
+        let t = "Device ID:          abc-123\nName:              SSD Firmware\n\
+                 Current version:   1.2.3\nVendor:            Samsung\n\
+                 Flags:             updatable,registered\n\n\
+                 Device ID:          def-456\nName:              NIC\n\
+                 Current version:   4.5.6\nVendor:            Intel\nFlags: internal\n";
+        let v = parse_devices(t);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].device_id, "abc-123");
+        assert_eq!(v[0].name, "SSD Firmware");
+        assert!(v[0].updateable);
+        assert!(!v[1].updateable);
     }
 
     #[test]
-    fn test_create() {
-        let m = FirmwareInstallation::new("FirmwareInstallation");
-        assert_eq!(m.name, "FirmwareInstallation");
-        assert_eq!(m.firmware_count(), 0);
-        assert_eq!(m.event_count(), 0);
-    }
-
-    #[test]
-    fn test_add_firmware() {
-        let mut m = FirmwareInstallation::new("FirmwareInstallation");
-        m.add_firmware(sample_firmware("a1", "Alpha")).unwrap();
-        assert_eq!(m.firmware_count(), 1);
-        assert!(m.get_firmware("a1").is_some());
-    }
-
-    #[test]
-    fn test_empty_name_rejected() {
-        let mut m = FirmwareInstallation::new("FirmwareInstallation");
-        assert!(m.add_firmware(sample_firmware("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = FirmwareInstallation::new("FirmwareInstallation");
-        m.add_firmware(sample_firmware("x", "One")).unwrap();
-        assert!(m.add_firmware(sample_firmware("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = FirmwareInstallation::new("FirmwareInstallation");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn install_argv_shape() {
+        let a = install_argv("abc", true, Some("1.0"));
+        assert_eq!(
+            a,
+            vec!["fwupdmgr", "install", "abc", "1.0", "--allow-reboot"]
+        );
+        let r = refresh_argv();
+        assert!(r.contains(&"--force".to_string()));
     }
 }
