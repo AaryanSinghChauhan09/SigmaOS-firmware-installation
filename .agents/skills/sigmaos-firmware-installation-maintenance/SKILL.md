@@ -1,6 +1,6 @@
 ---
 name: sigmaos-firmware-installation-maintenance
-description: Maintain SigmaOS-firmware-installation (system): Firmware Installation
+description: "Maintain SigmaOS-firmware-installation (system): Firmware Installation"
 ---
 
 # SigmaOS-firmware-installation Maintenance & Parity Skill
