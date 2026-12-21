@@ -7,7 +7,7 @@ description = "Firmware Installation"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-firmware-installation"]
 depends_on = []
 
 [maturity]
