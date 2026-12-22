@@ -1,6 +1,6 @@
 # SigmaOS-firmware-installation
 
-- **Description:** Firmware Installation
+- **Description:** Fwupd/LVFS firmware management.
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~244 non-empty LOC
 - **Tests:** `tests/` present

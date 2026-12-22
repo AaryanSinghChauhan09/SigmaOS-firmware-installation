@@ -3,7 +3,7 @@ name = "SigmaOS-firmware-installation"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "Firmware Installation"
+description = "Fwupd/LVFS firmware management."
 upstream = []
 
 [contract]

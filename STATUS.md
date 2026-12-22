@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** Firmware Installation
+- **Description:** Fwupd/LVFS firmware management.
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-firmware-installation` · Version `0.1.0` · Kind `installer` · Category `Installer`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No

@@ -1,6 +1,6 @@
 # SigmaOS-firmware-installation Component Wiki
 
-Firmware Installation
+Fwupd/LVFS firmware management.
 
 ## Component contract
 
