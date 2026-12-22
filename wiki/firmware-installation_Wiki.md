@@ -4,7 +4,7 @@ Firmware Installation
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-firmware-installation`
 - **Maturity:** Implemented
 - **Language:** rust
 
