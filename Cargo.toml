@@ -3,7 +3,7 @@ name = "SigmaOS-firmware-installation"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS firmware-installation component - installer"
+description = "Fwupd/LVFS firmware management."
 
 [lib]
 name = "firmware_installation"
