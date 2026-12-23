@@ -63,6 +63,14 @@ Architectural and reliability patterns inspired by mature open-source components
 2. Add QEMU/OVMF hardware-in-the-loop and fault-injection tests covering corrupted metadata and partial-write recovery.
 3. Integrate cleanly with `SigmaOS-system` and `SigmaOS-ISO` boot profiles for end-to-end verified boot.
 
+### Debian-Track Readiness (Debian/Mint-style stability)
+
+1. **fwupd parity** — Debian uses `fwupd` for firmware updates; keep the
+   component's device enumeration and update flow compatible with
+   fwupd LVFS metadata on trixie.
+2. **Verification** — firmware flows need real-hardware or documented
+   QEMU-gap notes in `STATUS.md`.
+
 <!-- sigmaos-whats-next:begin -->
 
 ## What's next
